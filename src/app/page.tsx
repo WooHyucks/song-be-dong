@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { 
   Copy, Download, Upload, ShieldCheck, Users, UserPlus,
-  ChevronDown, Check, Coins, TrendingDown, TrendingUp, Calendar, AlertCircle, Megaphone, Info, Box, RefreshCcw, CheckCheck, Edit2 
+  ChevronDown, Check, Coins, TrendingDown, TrendingUp, Calendar, AlertCircle, Megaphone, Info, Box, RefreshCcw, CheckCheck, Edit2, Plus, Minus
 } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -14,7 +14,6 @@ import { Input } from "@/components/ui/input";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 
 const DEFAULT_MEMBERS = [
@@ -23,6 +22,12 @@ const DEFAULT_MEMBERS = [
   "고완기", "권소현", "김승현", "김채영", "양예지", "신승훈", "정수연", "박근형", "김민지", "김지원", 
   "조재훈", "김민선", "이수원", "박지혜", "김수진", "김동휘", "김상윤", "신민섭", "강이안", "윤태성", 
   "최민성", "오수정", "박서연", "김동현", "이상림", "신선아"
+];
+
+const MALE_MEMBERS = [
+  "노충환", "임동욱", "김준관", "박세호", "원치현", "정제석", "홍영준", "이정진", 
+  "김지웅", "김용민", "장재혁", "이재용", "김우혁", "홍순규", "고완기", "신승훈", 
+  "조재훈", "이수원", "김동휘", "김상윤", "신민섭", "윤태성", "최민성", "김동현"
 ];
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -37,10 +42,9 @@ type ShuttleLog = {
   id: string;
   type: "RESTOCK" | "DISTRIBUTE";
   date: string;
-  amount: number;
+  amount: number; // Currently held by the member/record
+  givenAmount?: number; // Total ever given from the bag for this record
   toMember?: string;
-  totalPrice?: number;
-  settled?: boolean;
 };
 
 const PROMO_CHANNELS = ["블라인드", "당근마켓", "네이버카페", "프립", "인스타그램", "오픈카톡방"];
@@ -52,6 +56,7 @@ export default function Dashboard() {
   const currentPeriod = `${selectedYear}-${selectedMonth}`;
 
   const [members, setMembers] = useState<string[]>([]);
+  const [memberGenders, setMemberGenders] = useState<Record<string, "M" | "F">>({});
   const [payments, setPayments] = useState<Record<string, Record<string, PaymentStatus>>>({});
   const [memberStatuses, setMemberStatuses] = useState<Record<string, MemberStatus>>({});
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -69,20 +74,17 @@ export default function Dashboard() {
 
   const [showAddMember, setShowAddMember] = useState(false);
   const [newMemberName, setNewMemberName] = useState("");
+  const [newMemberGender, setNewMemberGender] = useState<"M" | "F">("M");
+  const [genderFilter, setGenderFilter] = useState<"ALL" | "M" | "F">("ALL");
 
   const [showBaseBalanceDiag, setShowBaseBalanceDiag] = useState(false);
   const [showRestockDialog, setShowRestockDialog] = useState(false);
   const [showDistDialog, setShowDistDialog] = useState(false);
-  const [shuttleInput, setShuttleInput] = useState({ date: new Date().toISOString().split('T')[0], amount: 0, toMember: "", price: 0 });
-
-  useEffect(() => {
-    if (showDistDialog) {
-      setShuttleInput(prev => ({ ...prev, price: prev.amount * 18000 }));
-    }
-  }, [shuttleInput.amount, showDistDialog]);
+  const [shuttleInput, setShuttleInput] = useState({ date: new Date().toISOString().split('T')[0], amount: 0, toMember: "" });
 
   useEffect(() => {
     const savedMembers = localStorage.getItem("songbedong_members");
+    const savedGenders = localStorage.getItem("songbedong_genders");
     const savedPayments = localStorage.getItem("songbedong_payments");
     const savedStatuses = localStorage.getItem("songbedong_statuses");
     const savedExpenses = localStorage.getItem("songbedong_expenses");
@@ -94,6 +96,16 @@ export default function Dashboard() {
       setMembers(JSON.parse(savedMembers));
     } else {
       setMembers(DEFAULT_MEMBERS);
+    }
+
+    if (savedGenders) {
+      setMemberGenders(JSON.parse(savedGenders));
+    } else {
+      const initialGenders: Record<string, "M" | "F"> = {};
+      DEFAULT_MEMBERS.forEach(m => {
+        initialGenders[m] = MALE_MEMBERS.includes(m) ? "M" : "F";
+      });
+      setMemberGenders(initialGenders);
     }
 
     if (savedBaseBalance) setBaseBalance(Number(savedBaseBalance));
@@ -145,6 +157,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (isLoaded) {
       localStorage.setItem("songbedong_members", JSON.stringify(members));
+      localStorage.setItem("songbedong_genders", JSON.stringify(memberGenders));
       localStorage.setItem("songbedong_payments", JSON.stringify(payments));
       localStorage.setItem("songbedong_statuses", JSON.stringify(memberStatuses));
       localStorage.setItem("songbedong_expenses", JSON.stringify(expenses));
@@ -152,15 +165,17 @@ export default function Dashboard() {
       localStorage.setItem("songbedong_shuttle", JSON.stringify(shuttleLogs));
       localStorage.setItem("songbedong_base_balance", baseBalance.toString());
     }
-  }, [members, payments, memberStatuses, expenses, promos, shuttleLogs, baseBalance, isLoaded]);
+  }, [members, memberGenders, payments, memberStatuses, expenses, promos, shuttleLogs, baseBalance, isLoaded]);
 
   const addMember = () => {
     const name = newMemberName.trim();
     if (!name) return toast.error("이름을 입력하세요.");
     if (members.includes(name)) return toast.error("이미 존재하는 이름입니다.");
     setMembers(prev => [...prev, name]);
+    setMemberGenders(prev => ({ ...prev, [name]: newMemberGender }));
     setMemberStatuses(prev => ({ ...prev, [name]: "ACTIVE" }));
     setNewMemberName("");
+    setNewMemberGender("M");
     setShowAddMember(false);
     toast.success(`${name} 회원이 등록되었습니다.`);
   };
@@ -209,7 +224,7 @@ export default function Dashboard() {
       id: Math.random().toString(36).substr(2, 9),
       type: "RESTOCK" as const, date: shuttleInput.date, amount: shuttleInput.amount
     }, ...prev] as ShuttleLog[]).sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
-    setShuttleInput({ date: new Date().toISOString().split('T')[0], amount: 0, toMember: "", price: 0 });
+    setShuttleInput({ date: new Date().toISOString().split('T')[0], amount: 0, toMember: "" });
     setShowRestockDialog(false);
     toast.success("재고가 추가되었습니다.");
   };
@@ -220,20 +235,56 @@ export default function Dashboard() {
     setShuttleLogs(prev => ([{
       id: Math.random().toString(36).substr(2, 9),
       type: "DISTRIBUTE" as const, date: shuttleInput.date, amount: shuttleInput.amount,
-      toMember: shuttleInput.toMember, totalPrice: shuttleInput.price, settled: false
+      givenAmount: shuttleInput.amount, toMember: shuttleInput.toMember
     }, ...prev] as ShuttleLog[]).sort((a,b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
-    setShuttleInput({ date: new Date().toISOString().split('T')[0], amount: 0, toMember: "", price: 0 });
+    setShuttleInput({ date: new Date().toISOString().split('T')[0], amount: 0, toMember: "" });
     setShowDistDialog(false);
     toast.success("배분 내역이 추가되었습니다.");
   };
 
   const deleteShuttleLog = (id: string) => {
-    setShuttleLogs(prev => prev.filter(l => l.id !== id));
-    toast.success("내역이 삭제되었습니다.");
+    const log = shuttleLogs.find(l => l.id === id);
+    if (!log) return;
+
+    if (log.type === "DISTRIBUTE") {
+      const confirmMsg = log.amount > 0 
+        ? `이 배분 내역을 삭제하시겠습니까?\n남은 ${log.amount}통은 '소모(사용)' 처리되어 가방재고로 돌아가지 않습니다.\n(잘못 입력하여 가방으로 되돌려야 하는 경우, 수량을 0으로 만든 후 삭제하세요.)`
+        : "이 내역을 삭제하시겠습니까?";
+        
+      if (window.confirm(confirmMsg)) {
+        setShuttleLogs(prev => prev.filter(l => l.id !== id));
+        toast.success("내역이 삭제되었습니다.");
+      }
+    } else {
+      if (window.confirm("구매 내역을 삭제하시겠습니까? 전체 재고에서 차감됩니다.")) {
+        setShuttleLogs(prev => prev.filter(l => l.id !== id));
+        toast.success("구매 내역이 삭제되었습니다.");
+      }
+    }
   };
 
-  const toggleShuttleSettle = (id: string, current: boolean) => {
-    setShuttleLogs(prev => prev.map(l => l.id === id ? { ...l, settled: !current } : l));
+  const updateShuttleAmount = (id: string, delta: number) => {
+    setShuttleLogs(prev => prev.map(l => {
+      if (l.id === id) {
+        if (l.type === "DISTRIBUTE") {
+          const newAmount = Math.max(0, l.amount + delta);
+          let newGiven = l.givenAmount ?? l.amount;
+          
+          if (delta > 0) {
+            // Increasing hand = taking more from bag
+            newGiven += delta;
+          } else if (delta < 0) {
+            // Decreasing hand = using up the shuttlecock
+            // The bag stock stays reduced because it's not 'returned'
+          }
+          return { ...l, amount: newAmount, givenAmount: newGiven };
+        } else {
+          // For RESTOCK, delta just changes the purchase amount directly
+          return { ...l, amount: Math.max(0, l.amount + delta) };
+        }
+      }
+      return l;
+    }));
   };
 
   const applyBaseBalance = () => {
@@ -244,6 +295,11 @@ export default function Dashboard() {
 
   // Calculations
   const periodCurrentPayments = useMemo(() => payments[currentPeriod] || {}, [payments, currentPeriod]);
+  
+  const filteredMembers = useMemo(() => {
+    return members.filter(m => genderFilter === "ALL" || memberGenders[m] === genderFilter);
+  }, [members, memberGenders, genderFilter]);
+
   const activeMembersCount = members.filter(m => memberStatuses[m] === "ACTIVE").length;
   
   const totalIncome = useMemo(() => {
@@ -276,21 +332,29 @@ export default function Dashboard() {
   const exemptMembers = members.filter(m => periodCurrentPayments[m] === "EXEMPT");
   const unpaidMembers = members.filter(m => periodCurrentPayments[m] !== "PAID" && periodCurrentPayments[m] !== "EXEMPT");
 
-  const { currentStock, unsettledTotal } = useMemo(() => {
-    let stock = 0;
-    let unsettled = 0;
+  const { bagStock, distributedStock, totalPurchased } = useMemo(() => {
+    let totalRestock = 0;
+    let totalGivenFromBag = 0;
+    let currentInMemberHands = 0;
+    
     shuttleLogs.forEach(l => {
-      if (l.type === "RESTOCK") stock += l.amount;
-      else if (l.type === "DISTRIBUTE") {
-        stock -= l.amount;
-        if (!l.settled) unsettled += (l.totalPrice || 0);
+      if (l.type === "RESTOCK") {
+        totalRestock += l.amount;
+      } else if (l.type === "DISTRIBUTE") {
+        totalGivenFromBag += (l.givenAmount ?? l.amount);
+        currentInMemberHands += l.amount;
       }
     });
-    return { currentStock: Math.max(0, stock), unsettledTotal: unsettled };
+
+    return { 
+      totalPurchased: totalRestock,
+      bagStock: Math.max(0, totalRestock - totalGivenFromBag),
+      distributedStock: currentInMemberHands
+    };
   }, [shuttleLogs]);
 
   const exportData = () => {
-    const data = { members, payments, memberStatuses, expenses, promos, shuttleLogs, baseBalance };
+    const data = { members, memberGenders, payments, memberStatuses, expenses, promos, shuttleLogs, baseBalance };
     const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data));
     const downloadAnchorNode = document.createElement('a');
     downloadAnchorNode.setAttribute("href", dataStr);
@@ -309,6 +373,7 @@ export default function Dashboard() {
       try {
         const result = JSON.parse(e.target?.result as string);
         if (result.members) setMembers(result.members);
+        if (result.memberGenders) setMemberGenders(result.memberGenders);
         if (result.payments) setPayments(result.payments);
         if (result.memberStatuses) setMemberStatuses(result.memberStatuses);
         if (result.expenses) setExpenses(result.expenses);
@@ -409,7 +474,7 @@ export default function Dashboard() {
                 음료: <span className="text-emerald-600 font-bold bg-emerald-50 px-1 py-0.5 rounded ml-1">포카리 2병 필수</span>
               </p>
               <p className="font-semibold text-slate-800 mb-3 text-sm">
-                셔틀콕: <span className="text-amber-600 font-bold bg-amber-50 px-1 py-0.5 rounded ml-1">회장 일괄 구매 후 배분 (정산)</span>
+                셔틀콕: <span className="text-amber-600 font-bold bg-amber-50 px-1 py-0.5 rounded ml-1">회장 일괄 구매 후 무료 배분</span>
               </p>
               <div className="text-sm text-slate-500 mt-3 pt-3 border-t border-slate-50">
                 ✔️ 간부 및 후보 현황<br/>
@@ -518,16 +583,33 @@ export default function Dashboard() {
 
                 <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden text-sm relative z-0">
                   <div className="px-4 py-3 bg-white border-b flex justify-between items-center">
-                    <span className="font-bold text-slate-700 pl-2">전체 회원 명부</span>
+                    <div className="flex bg-slate-100 p-1 rounded-xl">
+                      <button onClick={() => setGenderFilter("ALL")} className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-colors ${genderFilter === "ALL" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>전체보기</button>
+                      <button onClick={() => setGenderFilter("M")} className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-colors ${genderFilter === "M" ? "bg-blue-500 text-white shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>남자만</button>
+                      <button onClick={() => setGenderFilter("F")} className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-colors ${genderFilter === "F" ? "bg-pink-500 text-white shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>여자만</button>
+                    </div>
+
                     <Dialog open={showAddMember} onOpenChange={setShowAddMember}>
                       <DialogTrigger className="inline-flex items-center text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition-colors">
                         <UserPlus className="w-3.5 h-3.5 mr-1" /> 새 회원 추가
                       </DialogTrigger>
                       <DialogContent className="sm:max-w-[320px] rounded-2xl">
                         <DialogHeader><DialogTitle>신규 회원 등록</DialogTitle></DialogHeader>
-                        <div className="py-4 space-y-2">
-                          <label className="text-sm font-bold text-slate-700">회원 이름</label>
-                          <Input value={newMemberName} onChange={e => setNewMemberName(e.target.value)} placeholder="이름 입력" className="rounded-xl h-11" onKeyDown={e => e.key === 'Enter' && addMember()} />
+                        <div className="py-4 space-y-4">
+                          <div className="space-y-2">
+                            <label className="text-sm font-bold text-slate-700">성별 선택</label>
+                            <Select value={newMemberGender} onValueChange={(val) => { if (val === "M" || val === "F") setNewMemberGender(val) }}>
+                              <SelectTrigger className="w-full h-11"><SelectValue /></SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="M" className="font-bold text-blue-600">남자</SelectItem>
+                                <SelectItem value="F" className="font-bold text-pink-600">여자</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-sm font-bold text-slate-700">회원 이름</label>
+                            <Input value={newMemberName} onChange={e => setNewMemberName(e.target.value)} placeholder="이름 입력" className="rounded-xl h-11" onKeyDown={e => e.key === 'Enter' && addMember()} />
+                          </div>
                         </div>
                         <DialogFooter><Button onClick={addMember} className="w-full bg-blue-600 hover:bg-blue-700 rounded-xl h-11 font-bold">등록하기</Button></DialogFooter>
                       </DialogContent>
@@ -539,19 +621,26 @@ export default function Dashboard() {
                         <TableRow className="border-none hover:bg-slate-50">
                           <TableHead className="w-16 text-center">No</TableHead>
                           <TableHead className="font-semibold text-slate-700">이름</TableHead>
+                          <TableHead className="font-semibold text-slate-700 text-center w-16">성별</TableHead>
                           <TableHead className="font-semibold text-slate-700 w-32">활동 상태</TableHead>
                           <TableHead className="font-semibold text-slate-700 w-32">회비 현황</TableHead>
                           <TableHead className="font-semibold text-slate-700 w-20 text-center">관리</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {members.map((member, i) => {
+                        {filteredMembers.map((member, i) => {
                           const pStat = periodCurrentPayments[member] || "UNPAID";
                           const mStat = memberStatuses[member];
+                          const gender = memberGenders[member];
                           return (
                             <TableRow key={member} className="hover:bg-slate-50/50">
                               <TableCell className="text-center font-medium text-slate-400">{i + 1}</TableCell>
                               <TableCell className="font-bold text-slate-700 text-base">{member}</TableCell>
+                              <TableCell className="text-center">
+                                <span className={`text-xs font-bold px-2 py-1 rounded-md ${gender === 'M' ? 'bg-blue-100 text-blue-700' : 'bg-pink-100 text-pink-700'}`}>
+                                  {gender === 'M' ? '남' : '여'}
+                                </span>
+                              </TableCell>
                               <TableCell>
                                 <Select value={mStat} onValueChange={(val) => updateMemberStatus(member, val as MemberStatus)}>
                                   <SelectTrigger className={`w-28 h-8 text-xs font-semibold border-none ${mStat === 'ACTIVE' ? 'bg-blue-50 text-blue-700' : mStat === 'WARNING' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-500'}`}>
@@ -592,36 +681,49 @@ export default function Dashboard() {
           </TabsContent>
 
           <TabsContent value="shuttle" className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+              <Card className="border-none shadow-md bg-white border-t-4 border-t-indigo-500 flex flex-col justify-center">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-slate-600 text-sm font-medium flex items-center justify-between">
+                    <span>전체 구매량</span>
+                    <TrendingUp className="w-4 h-4 text-indigo-500" />
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="text-4xl font-extrabold text-slate-800 tracking-tight flex items-end">
+                    {totalPurchased}<span className="text-xl font-bold ml-1 text-slate-500 mb-1">통</span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-1 font-medium">지금까지 구매한 전체 콕</p>
+                </CardContent>
+              </Card>
+
               <Card className="border-none shadow-md bg-white border-t-4 border-t-emerald-500 flex flex-col justify-center">
                 <CardHeader className="pb-2">
                   <CardTitle className="text-slate-600 text-sm font-medium flex items-center justify-between">
-                    <span>현재 보유 콕</span>
+                    <span>가방 재고 (잔량)</span>
                     <Box className="w-4 h-4 text-emerald-500" />
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="text-4xl font-extrabold text-slate-800 tracking-tight flex items-end">
-                    {currentStock}<span className="text-xl font-bold ml-1 text-slate-500 mb-1">통</span>
+                    {bagStock}<span className="text-xl font-bold ml-1 text-slate-500 mb-1">통</span>
                   </div>
+                  <p className="text-xs text-slate-400 mt-1 font-medium">배분 가능한 가방 속 잔여량</p>
                 </CardContent>
               </Card>
 
-              <Card className="border-none shadow-md bg-white border-t-4 border-t-red-500 flex flex-col justify-center">
+              <Card className="border-none shadow-md bg-white border-t-4 border-t-blue-500 flex flex-col justify-center">
                 <CardHeader className="pb-2">
                   <CardTitle className="text-slate-600 text-sm font-medium flex items-center justify-between">
-                    <span>미정산 콕 대금 총액</span>
-                    <AlertCircle className="w-4 h-4 text-red-500" />
+                    <span>멤버 보유 총합</span>
+                    <Users className="w-4 h-4 text-blue-500" />
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <div className="text-4xl font-extrabold text-slate-800 tracking-tight">
-                    {unsettledTotal.toLocaleString()}<span className="text-xl font-bold ml-1 text-slate-500 mb-1">원</span>
+                  <div className="text-4xl font-extrabold text-slate-800 tracking-tight flex items-end">
+                    {distributedStock}<span className="text-xl font-bold ml-1 text-slate-500 mb-1">통</span>
                   </div>
-                  <div className="text-xs font-semibold text-slate-400 mt-2">
-                    순수하게 아직 입금확인 체크가 안 된 배분 내역의 총합입니다.
-                  </div>
+                  <p className="text-xs text-slate-400 mt-1 font-medium">현재 멤버들이 사용 중인 수량</p>
                 </CardContent>
               </Card>
 
@@ -653,7 +755,7 @@ export default function Dashboard() {
                   <DialogContent className="rounded-2xl sm:max-w-md">
                     <DialogHeader><DialogTitle>셔틀콕 전달 및 배분 로그</DialogTitle></DialogHeader>
                     <div className="space-y-4 py-2">
-                      <div className="flex flex-wrap gap-2 mb-2">
+                       <div className="flex flex-wrap gap-2 mb-2">
                         <Button variant="outline" size="sm" className="rounded-lg bg-slate-50 border-slate-200" onClick={()=>setShuttleInput({...shuttleInput, toMember: "홍영준", amount: 2})}>영준 (2통)</Button>
                         <Button variant="outline" size="sm" className="rounded-lg bg-slate-50 border-slate-200" onClick={()=>setShuttleInput({...shuttleInput, toMember: "임동욱", amount: 1})}>동욱 (1통)</Button>
                         {["양예지", "장재혁", "김우혁", "김도연"].map(n => <Button key={n} variant="outline" size="sm" className="rounded-lg bg-slate-50 border-slate-200" onClick={()=>setShuttleInput({...shuttleInput, toMember: n, amount: 1})}>{n}</Button>)}
@@ -666,16 +768,6 @@ export default function Dashboard() {
                         <label className="text-sm font-bold text-slate-700">수량 (통)</label>
                         <Input type="number" min={0} value={shuttleInput.amount || ""} onChange={e => setShuttleInput({...shuttleInput, amount: parseInt(e.target.value)||0})} className="rounded-xl h-11" />
                       </div>
-                      <div className="space-y-2 pt-2 border-t mt-4 border-slate-100">
-                        <label className="text-sm font-bold text-slate-700 flex justify-between">
-                          받을 대금
-                          <span className="text-slate-400 font-normal text-xs">수량에 맞춰 1통 18,000 기준 자동할당</span>
-                        </label>
-                        <div className="flex items-center relative">
-                          <Input type="number" value={shuttleInput.price || ""} onChange={e => setShuttleInput({...shuttleInput, price: parseInt(e.target.value)||0})} className="rounded-xl h-11 pr-8 font-bold text-blue-600" />
-                          <span className="absolute right-3 text-slate-500 font-bold bg-white h-8 flex items-center">원</span>
-                        </div>
-                      </div>
                     </div>
                     <DialogFooter><Button className="w-full h-11 bg-slate-800 hover:bg-slate-700 rounded-xl font-bold" onClick={handleDistribute}>배분 내역 올리기</Button></DialogFooter>
                   </DialogContent>
@@ -685,11 +777,11 @@ export default function Dashboard() {
 
             <Card className="border-none shadow-sm bg-white">
               <CardHeader className="border-b border-slate-50">
-                <CardTitle className="text-lg">재고 입출항 내역</CardTitle>
+                <CardTitle className="text-lg">재고 현황 및 배분 내역</CardTitle>
               </CardHeader>
               <CardContent className="p-0">
                 {shuttleLogs.length === 0 ? (
-                  <div className="p-12 text-center text-slate-400 font-medium">기록된 콕 거래 내역이 없습니다.</div>
+                  <div className="p-12 text-center text-slate-400 font-medium">기록된 콕 내역이 없습니다.</div>
                 ) : (
                   <Table>
                     <TableHeader className="bg-slate-50">
@@ -698,7 +790,6 @@ export default function Dashboard() {
                         <TableHead>구분</TableHead>
                         <TableHead>대상</TableHead>
                         <TableHead>수량</TableHead>
-                        <TableHead>입금 여부</TableHead>
                         <TableHead className="w-16"></TableHead>
                       </TableRow>
                     </TableHeader>
@@ -707,21 +798,29 @@ export default function Dashboard() {
                         <TableRow key={l.id} className="border-slate-100 hover:bg-slate-50/50">
                           <TableCell className="font-medium text-slate-500">{l.date}</TableCell>
                           <TableCell>
-                            <span className={`text-xs font-bold px-2 py-1.5 rounded-lg ${l.type === 'RESTOCK' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>
-                              {l.type === 'RESTOCK' ? '재고 입고' : '회원 출고'}
+                            <span className={`text-xs font-bold px-2 py-1.5 rounded-lg ${
+                              l.type === 'RESTOCK' ? 'bg-emerald-100 text-emerald-700' : 'bg-blue-100 text-blue-700'
+                            }`}>
+                              {l.type === 'RESTOCK' ? '재고 입고' : '회원 보유'}
                             </span>
                           </TableCell>
                           <TableCell className="font-bold text-slate-800">{l.toMember || "-"}</TableCell>
                           <TableCell className="font-bold text-slate-700">
-                            {l.amount}통
-                          </TableCell>
-                          <TableCell>
-                            {l.type === 'DISTRIBUTE' ? (
-                              <div className="flex items-center space-x-2">
-                                <Switch checked={l.settled||false} onCheckedChange={() => toggleShuttleSettle(l.id, l.settled||false)} className="data-[state=checked]:bg-emerald-500 shadow-sm" />
-                                <span className={`text-sm font-bold ${l.settled ? 'text-slate-400 line-through' : 'text-red-500'}`}>{l.totalPrice?.toLocaleString()}원</span>
-                              </div>
-                            ) : <span className="text-slate-300">-</span>}
+                            <div className="flex items-center space-x-3">
+                              <button 
+                                onClick={() => updateShuttleAmount(l.id, -1)}
+                                className="p-1 rounded-md hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="min-w-[24px] text-center">{l.amount}통</span>
+                              <button 
+                                onClick={() => updateShuttleAmount(l.id, 1)}
+                                className="p-1 rounded-md hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </TableCell>
                           <TableCell>
                             <Button variant="ghost" size="sm" className="text-slate-400 hover:text-red-500 p-0 h-auto font-medium" onClick={() => deleteShuttleLog(l.id)}>삭제</Button>
